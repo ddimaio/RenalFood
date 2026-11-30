@@ -29,7 +29,7 @@ except ImportError:                    # app still works (file only)
 
 # Streamlit keeps imported modules in memory between reruns, so after an
 # update the new app script can meet the old engine. Reload it if stale.
-ENGINE_VERSION = "2026.11.30a"
+ENGINE_VERSION = "2026.11.30b"
 if getattr(rc, "ENGINE_VERSION", None) != ENGINE_VERSION:
     rc = importlib.reload(rc)
 
@@ -2778,7 +2778,9 @@ with tab_gen:
 with tab_lib:
     st.subheader("Ingredient library")
     st.caption(f"{len(db)} ingredients · values per 100 g · blank = unknown "
-               f"· shared with the desktop app ({os.path.basename(rc.DB_PATH)})")
+               f"· your additions, edits and deletions are kept in "
+               f"{os.path.basename(rc.USER_DB_PATH)} (shared with the desktop "
+               "app), so library updates always come through")
     # food check: anything toxic to dogs in the library?
     _tox = rc.toxic_foods_in(names_all)
     _bad = [f"**{n}** – {t}" for n, lv, t in _tox if lv == "toxic"]

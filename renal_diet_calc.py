@@ -50,7 +50,7 @@ except ImportError:          # engine still importable (e.g. Streamlit app)
                      showerror=lambda *a, **k: None,
                      showinfo=lambda *a, **k: None)
 
-ENGINE_VERSION = "2026.11.30a"   # bump when the Streamlit app needs new code
+ENGINE_VERSION = "2026.11.30b"   # bump when the Streamlit app needs new code
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 # Optional writable data folder (the phone app sets RENALFOOD_DATA_DIR,
 # because an Android app's own folder is read-only). Unset = files live next
@@ -74,7 +74,13 @@ def _data_file(name):
     return path
 
 
-DB_PATH = _data_file("renal_ingredients.json")
+# The library = the shipped list (renal_ingredients.json next to this
+# script, never written by the apps, so updates always come through) plus
+# the user's own changes (renal_user_foods.json in DATA_DIR: added or edited
+# foods and deleted names).
+DB_PATH = os.path.join(APP_DIR, "renal_ingredients.json")
+USER_DB_PATH = os.path.join(DATA_DIR, "renal_user_foods.json")
+USER_DB_FORMAT = "renalfood-user-foods"
 
 # --------------------------------------------------------------------------
 # Nutrients (all values stored per 100 g of ingredient)
@@ -553,17 +559,17 @@ MAX_DOSE_DEFAULTS = {
 }
 
 
-def load_db():
-    db = {}
-    if os.path.exists(DB_PATH):
-        try:
-            with open(DB_PATH, encoding="utf-8") as f:
-                for item in json.load(f):
-                    db[item["name"]] = normalise(item)
-        except (OSError, ValueError, KeyError) as e:
-            messagebox.showwarning("Database", f"Could not read database:\n{e}")
-    _merge_shipped(db)
+def _read_items(path):
+    with open(path, encoding="utf-8") as f:
+        return [it for it in json.load(f)
+                if isinstance(it, dict) and it.get("name")]
+
+
+def _finish_db(db, deleted=()):
+    """Built-ins and default values added in later versions."""
     for item in BUILTIN:          # add any built-ins not already present
+        if item["name"] in deleted:
+            continue
         if item["name"] in db:    # fill nutrients added in later versions
             cur = db[item["name"]]["per100g"]
             for k in NEW_KEYS:
@@ -575,45 +581,102 @@ def load_db():
             it["per100g"]["oxalate"] = float(OXALATE_DEFAULTS[n])
         if not it.get("max_dose") and n in MAX_DOSE_DEFAULTS:
             it["max_dose"] = MAX_DOSE_DEFAULTS[n]
-    save_db(db)
+    return db
+
+
+def shipped_db():
+    """The library as shipped with this version (no user changes)."""
+    db = {}
+    try:
+        for item in _read_items(DB_PATH):
+            db[str(item["name"]).strip()] = normalise(item)
+    except (OSError, ValueError, KeyError) as e:
+        messagebox.showwarning("Database", f"Could not read database:\n{e}")
+    return _finish_db(db)
+
+
+def _load_user_foods():
+    """(foods {name: item}, deleted names) from the user's file; None if
+    there is no file yet."""
+    try:
+        with open(USER_DB_PATH, encoding="utf-8") as f:
+            d = json.load(f)
+    except OSError:
+        return None
+    except ValueError:
+        return {}, set()
+    foods = {}
+    for it in d.get("foods", []) if isinstance(d, dict) else []:
+        try:
+            it = normalise(it)
+            foods[current_name(it["name"])] = dict(it, name=current_name(
+                it["name"]))
+        except (KeyError, TypeError, ValueError):
+            pass
+    deleted = {current_name(n) for n in (d.get("deleted", [])
+                                         if isinstance(d, dict) else [])}
+    return foods, deleted
+
+
+def _legacy_user_foods(base):
+    """First run of this version: the user's changes from an older full
+    copy of the library (the phone's private copy). Foods not in the
+    shipped library are kept as the user's (an old copy's values for
+    shipped foods are older, so this version's are used); shipped foods
+    missing from the copy count as deleted only if they had been offered
+    before (prefs)."""
+    foods, deleted = {}, set()
+    paths = []
+    if DATA_DIR != APP_DIR:
+        paths.append(os.path.join(DATA_DIR, "renal_ingredients.json"))
+    for path in paths:
+        try:
+            items = _read_items(path)
+        except (OSError, ValueError):
+            continue
+        names = set()
+        for it in items:
+            try:
+                it = normalise(it)
+            except (KeyError, TypeError, ValueError):
+                continue
+            n = current_name(it["name"])
+            it["name"] = n
+            names.add(n)
+            if n not in base:         # the user's own foods; shipped foods
+                foods[n] = it         # take this version's (newer) values
+        seen = {current_name(x) for x in load_prefs().get(SHIPPED_SEEN, [])}
+        deleted |= {n for n in base if n in seen and n not in names}
+    return foods, deleted
+
+
+def _food_key(item):
+    return None if item is None else json.dumps(item, sort_keys=True,
+                                                ensure_ascii=False)
+
+
+def load_db():
+    """Shipped library + the user's own foods and deletions."""
+    base = shipped_db()
+    user = _load_user_foods()
+    first = user is None
+    if first:
+        user = _legacy_user_foods(base)
+    foods, deleted = user
+    if first:            # saved meals / biscuits kept in an older library
+        for n, it in base.items():       # file next to the app: keep them
+            if it["category"] in COMPOSITE_CATS and n not in foods:
+                foods[n] = it            # as the user's own, so they
+                                         # survive a library update
+    db = {n: it for n, it in base.items() if n not in deleted}
+    db.update(foods)
+    db = _finish_db(db, deleted)
+    if first and (foods or deleted):
+        save_db(db)
     return db
 
 
 SHIPPED_SEEN = "shipped_foods_seen"
-
-
-def _merge_shipped(db):
-    """When the library lives in a separate data folder (the phone app),
-    add foods that a newer app version ships but the user's copy lacks,
-    and apply renames. A shipped food the user deleted is not re-added:
-    the names already offered are remembered in the prefs."""
-    if DATA_DIR == APP_DIR:
-        return
-    try:
-        with open(os.path.join(APP_DIR, "renal_ingredients.json"),
-                  encoding="utf-8") as f:
-            shipped = [it for it in json.load(f)
-                       if isinstance(it, dict) and it.get("name")]
-    except (OSError, ValueError):
-        return
-    for old, new in RENAMED_FOODS.items():
-        if old in db and new not in db:
-            it = db.pop(old)
-            it["name"] = new
-            db[new] = it
-    prefs = load_prefs()
-    seen = set(prefs.get(SHIPPED_SEEN, []))
-    for it in shipped:
-        n = str(it["name"]).strip()
-        if n not in db and n not in seen:
-            try:
-                db[n] = normalise(it)
-            except (KeyError, TypeError, ValueError):
-                pass
-    names = sorted({str(it["name"]).strip() for it in shipped} | seen)
-    if names != sorted(seen):
-        prefs[SHIPPED_SEEN] = names
-        save_prefs(prefs)
 
 
 def normalise(item):
@@ -1546,6 +1609,25 @@ def save_gen_settings(gen):
 
 
 def save_db(db):
+    """Save the user's changes (foods added or edited, foods deleted)
+    against the shipped library to renal_user_foods.json; the shipped
+    file itself is never written here."""
+    base = shipped_db()
+    foods = [it for n, it in db.items()
+             if _food_key(it) != _food_key(base.get(n))
+             or it["category"] in COMPOSITE_CATS]     # saved meals/biscuits
+    deleted = sorted(n for n in base if n not in db)
+    os.makedirs(os.path.dirname(USER_DB_PATH) or ".", exist_ok=True)
+    tmp = USER_DB_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"format": USER_DB_FORMAT, "version": 1,
+                   "foods": sorted(foods, key=lambda d: d["name"].lower()),
+                   "deleted": deleted}, f, indent=1, ensure_ascii=False)
+    os.replace(tmp, USER_DB_PATH)
+
+
+def save_shipped_db(db):
+    """Maintenance scripts only: write the whole shipped library."""
     with open(DB_PATH, "w", encoding="utf-8") as f:
         json.dump(sorted(db.values(), key=lambda d: d["name"].lower()), f,
                   indent=1, ensure_ascii=False)

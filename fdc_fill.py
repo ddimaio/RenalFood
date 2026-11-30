@@ -167,7 +167,7 @@ def main(argv=None):
     a.key = (a.key or os.environ.get("FDC_API_KEY")
              or input("FDC API key: ").strip())
 
-    db = rc.load_db()
+    db = rc.shipped_db()
     fmap = load_map()
     for name in sorted(db, key=str.lower):
         if name in fmap or db[name]["category"] != "food" or a.no_ask:
@@ -199,7 +199,7 @@ def main(argv=None):
     if changes:
         if os.path.exists(rc.DB_PATH):
             shutil.copy2(rc.DB_PATH, rc.DB_PATH + ".bak")
-        rc.save_db(db)
+        rc.save_shipped_db(db)
         print(f"\nSaved {changes} values to {rc.DB_PATH} "
               "(backup: .bak).")
     else:

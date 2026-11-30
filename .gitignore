@@ -3,3 +3,5 @@ __pycache__/
 .streamlit/secrets.toml
 .ipynb_checkpoints/
 renal_prefs.json
+renal_user_foods.json
+renal_user_foods.json.tmp

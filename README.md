@@ -15,8 +15,13 @@ supplement and should be checked by a vet / veterinary nutritionist.
 | `android/` (phone app, in progress) | `cd android` then `flet run` | `pip install "flet[all]"` – see `android/README.md` |
 
 Both share the same calculation engine (`renal_diet_calc.py`) and the same
-ingredient library file, `renal_ingredients.json`, created next to the
-scripts on first run.
+ingredient library: the shipped list `renal_ingredients.json` (never
+written by the apps, so new foods arrive with every update) plus your own
+changes in `renal_user_foods.json` next to it (foods you add or edit, saved
+meals and biscuits, foods you delete). The phone app keeps that file in
+its private storage. Saved meals and biscuits found in an older edited
+library file are moved into `renal_user_foods.json` on the first run of
+this version.
 
 ## Features
 
