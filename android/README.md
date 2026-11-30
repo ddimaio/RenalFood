@@ -90,4 +90,6 @@ build reports a missing Android SDK or Java.
 - [x] Writable data folder on the phone: the built app keeps the library,
       settings and saved recipes in its private storage
       (`RENALFOOD_DATA_DIR` = Flet's `FLET_APP_STORAGE_DATA`), starting from
-      the bundled copies
+      the bundled copies; foods added to the bundled library in a newer
+      version (e.g. the flours, kale, Tofoo) are merged in at start-up,
+      foods you deleted are not re-added, and renamed foods follow

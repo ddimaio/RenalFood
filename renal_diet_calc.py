@@ -50,7 +50,7 @@ except ImportError:          # engine still importable (e.g. Streamlit app)
                      showerror=lambda *a, **k: None,
                      showinfo=lambda *a, **k: None)
 
-ENGINE_VERSION = "2026.11.24a"   # bump when the Streamlit app needs new code
+ENGINE_VERSION = "2026.11.30a"   # bump when the Streamlit app needs new code
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 # Optional writable data folder (the phone app sets RENALFOOD_DATA_DIR,
 # because an Android app's own folder is read-only). Unset = files live next
@@ -562,6 +562,7 @@ def load_db():
                     db[item["name"]] = normalise(item)
         except (OSError, ValueError, KeyError) as e:
             messagebox.showwarning("Database", f"Could not read database:\n{e}")
+    _merge_shipped(db)
     for item in BUILTIN:          # add any built-ins not already present
         if item["name"] in db:    # fill nutrients added in later versions
             cur = db[item["name"]]["per100g"]
@@ -576,6 +577,43 @@ def load_db():
             it["max_dose"] = MAX_DOSE_DEFAULTS[n]
     save_db(db)
     return db
+
+
+SHIPPED_SEEN = "shipped_foods_seen"
+
+
+def _merge_shipped(db):
+    """When the library lives in a separate data folder (the phone app),
+    add foods that a newer app version ships but the user's copy lacks,
+    and apply renames. A shipped food the user deleted is not re-added:
+    the names already offered are remembered in the prefs."""
+    if DATA_DIR == APP_DIR:
+        return
+    try:
+        with open(os.path.join(APP_DIR, "renal_ingredients.json"),
+                  encoding="utf-8") as f:
+            shipped = [it for it in json.load(f)
+                       if isinstance(it, dict) and it.get("name")]
+    except (OSError, ValueError):
+        return
+    for old, new in RENAMED_FOODS.items():
+        if old in db and new not in db:
+            it = db.pop(old)
+            it["name"] = new
+            db[new] = it
+    prefs = load_prefs()
+    seen = set(prefs.get(SHIPPED_SEEN, []))
+    for it in shipped:
+        n = str(it["name"]).strip()
+        if n not in db and n not in seen:
+            try:
+                db[n] = normalise(it)
+            except (KeyError, TypeError, ValueError):
+                pass
+    names = sorted({str(it["name"]).strip() for it in shipped} | seen)
+    if names != sorted(seen):
+        prefs[SHIPPED_SEEN] = names
+        save_prefs(prefs)
 
 
 def normalise(item):
